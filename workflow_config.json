@@ -1,0 +1,309 @@
+{
+  "workflow_version": "1.0",
+  "name": "Oil&Gas_FEED_AutoDesign_Workflow",
+  "description": "Step-by-step FEED workflow: PFD → P&ID → Layout → 3D/MTO → Cost Estimation, with team review and PM approval.",
+  "states": [
+    "Locked",
+    "Draft",
+    "InReview",
+    "Approved",
+    "Rework"
+  ],
+  "roles": {
+    "PROJECT_MANAGER": {
+      "description": "Owns overall project, can approve/reject steps and approve comment resolutions.",
+      "permissions": [
+        "view_all_projects",
+        "view_all_steps",
+        "change_step_state",
+        "approve_step",
+        "reject_step",
+        "approve_comment_resolution",
+        "reject_comment_resolution",
+        "assign_reviewers",
+        "assign_engineers"
+      ]
+    },
+    "ENGINEER": {
+      "description": "Creates and edits technical content, runs AI modules, sends steps to review.",
+      "permissions": [
+        "view_assigned_projects",
+        "edit_step_payload",
+        "run_ai_modules",
+        "send_step_to_review",
+        "respond_to_comments"
+      ]
+    },
+    "REVIEWER": {
+      "description": "Reviews step content and leaves comments, but cannot approve steps.",
+      "permissions": [
+        "view_assigned_projects",
+        "view_step_payload",
+        "add_comment",
+        "edit_own_comment",
+        "mark_comment_resolved_pending_pm"
+      ]
+    },
+    "VIEWER": {
+      "description": "Read-only access to approved content.",
+      "permissions": [
+        "view_assigned_projects",
+        "view_approved_steps"
+      ]
+    }
+  },
+  "steps": [
+    {
+      "id": "PFD",
+      "order": 1,
+      "name": "Process Flow Diagram",
+      "description": "Simulation basis + PFD model generation and review.",
+      "initial_state": "Draft",
+      "unlocked_when": "always",
+      "required_inputs": [
+        "design_basis",
+        "simulation_data"
+      ],
+      "produces": [
+        "simulation_data",
+        "pfd_model"
+      ],
+      "ai_modules": [
+        "ProcessGPT",
+        "PFD_GeneratorGPT"
+      ]
+    },
+    {
+      "id": "PID",
+      "order": 2,
+      "name": "P&ID",
+      "description": "P&ID development based on approved PFD.",
+      "initial_state": "Locked",
+      "unlocked_when": "prev_step_approved",
+      "required_inputs": [
+        "simulation_data",
+        "pfd_model"
+      ],
+      "produces": [
+        "pid_model"
+      ],
+      "ai_modules": [
+        "PID_GeneratorGPT"
+      ]
+    },
+    {
+      "id": "LAYOUT",
+      "order": 3,
+      "name": "Layout",
+      "description": "2D/3D layout concept based on approved P&ID.",
+      "initial_state": "Locked",
+      "unlocked_when": "prev_step_approved",
+      "required_inputs": [
+        "pid_model"
+      ],
+      "produces": [
+        "layout_2d",
+        "equipment_coordinates"
+      ],
+      "ai_modules": [
+        "Layout_GPT"
+      ]
+    },
+    {
+      "id": "MTO_3D",
+      "order": 4,
+      "name": "3D Model & MTO",
+      "description": "3D model-driven bulk MTO for piping, structures and E&I.",
+      "initial_state": "Locked",
+      "unlocked_when": "prev_step_approved",
+      "required_inputs": [
+        "equipment_coordinates",
+        "layout_2d",
+        "pid_model"
+      ],
+      "produces": [
+        "3d_model",
+        "bulk_mto",
+        "mto"
+      ],
+      "ai_modules": [
+        "Model3D_MTO_GPT"
+      ]
+    },
+    {
+      "id": "COST",
+      "order": 5,
+      "name": "Cost Estimation",
+      "description": "Class 3 CAPEX estimation based on MTO.",
+      "initial_state": "Locked",
+      "unlocked_when": "prev_step_approved",
+      "required_inputs": [
+        "bulk_mto",
+        "mto"
+      ],
+      "produces": [
+        "capex_breakdown",
+        "cost_metadata",
+        "excel_report",
+        "textual_report"
+      ],
+      "ai_modules": [
+        "EstimatorGPT",
+        "ReportGPT"
+      ]
+    }
+  ],
+  "step_state_machine": {
+    "allowed_transitions": [
+      {
+        "from": "Locked",
+        "to": "Draft",
+        "allowed_roles": ["PROJECT_MANAGER"],
+        "condition": "prev_step_approved_or_first_step"
+      },
+      {
+        "from": "Draft",
+        "to": "InReview",
+        "allowed_roles": ["ENGINEER"],
+        "condition": "payload_not_empty"
+      },
+      {
+        "from": "InReview",
+        "to": "Approved",
+        "allowed_roles": ["PROJECT_MANAGER"],
+        "condition": "all_comments_closed_or_rejected"
+      },
+      {
+        "from": "InReview",
+        "to": "Rework",
+        "allowed_roles": ["PROJECT_MANAGER"],
+        "condition": "pm_requires_changes"
+      },
+      {
+        "from": "Rework",
+        "to": "Draft",
+        "allowed_roles": ["ENGINEER", "PROJECT_MANAGER"],
+        "condition": "rework_started"
+      }
+    ]
+  },
+  "comments": {
+    "status_values": [
+      "Open",
+      "ResolvedPendingPM",
+      "ResolvedApprovedPM",
+      "Rejected"
+    ],
+    "schema": {
+      "id": "string",
+      "project_id": "string",
+      "step_id": "string",
+      "author_id": "string",
+      "author_role": "PROJECT_MANAGER | ENGINEER | REVIEWER | VIEWER",
+      "text": "string",
+      "created_at": "ISO8601 datetime",
+      "updated_at": "ISO8601 datetime",
+      "status": "Open | ResolvedPendingPM | ResolvedApprovedPM | Rejected",
+      "pm_approved": "boolean",
+      "pm_id": "string|null",
+      "pm_note": "string|null"
+    },
+    "rules": {
+      "who_can_create": ["ENGINEER", "REVIEWER", "PROJECT_MANAGER"],
+      "who_can_edit": "author_only_until_resolved",
+      "who_can_mark_resolved_pending_pm": ["ENGINEER"],
+      "who_can_approve_resolution": ["PROJECT_MANAGER"],
+      "who_can_reject_resolution": ["PROJECT_MANAGER"]
+    }
+  },
+  "project_schema": {
+    "id": "string",
+    "name": "string",
+    "status": "New | InProgress | Completed | OnHold",
+    "created_at": "ISO8601 datetime",
+    "updated_at": "ISO8601 datetime",
+    "throughput": {
+      "oil_bpd": "number",
+      "water_bpd": "number",
+      "gas_MMSCFD": "number"
+    },
+    "steps": [
+      {
+        "step_id": "PFD | PID | LAYOUT | MTO_3D | COST",
+        "state": "Locked | Draft | InReview | Approved | Rework",
+        "payload": {
+          "simulation_data": "object|null",
+          "pfd_model": "object|null",
+          "pid_model": "object|null",
+          "layout_2d": "object|null",
+          "equipment_coordinates": "object|null",
+          "3d_model": "object|null",
+          "bulk_mto": "object|null",
+          "mto": "object|null",
+          "capex_breakdown": "object|null",
+          "cost_metadata": "object|null"
+        },
+        "ai_run_metadata": {
+          "last_run_at": "ISO8601 datetime|null",
+          "last_run_status": "Success | Error | NotRun",
+          "last_run_logs": "string|null"
+        }
+      }
+    ],
+    "team": [
+      {
+        "user_id": "string",
+        "role": "PROJECT_MANAGER | ENGINEER | REVIEWER | VIEWER"
+      }
+    ]
+  },
+  "locking_rules": {
+    "step_unlock_sequence": "linear_prev_step_approved",
+    "details": [
+      {
+        "step_id": "PFD",
+        "unlocked_if": "always",
+        "note": "PFD is the first step; can be set Draft by PM on project creation."
+      },
+      {
+        "step_id": "PID",
+        "unlocked_if": "PFD.Approved",
+        "note": "P&ID development can only start after PFD is approved."
+      },
+      {
+        "step_id": "LAYOUT",
+        "unlocked_if": "PID.Approved",
+        "note": "Layout can only start after P&ID is approved."
+      },
+      {
+        "step_id": "MTO_3D",
+        "unlocked_if": "LAYOUT.Approved",
+        "note": "3D/MTO can only start after Layout is approved."
+      },
+      {
+        "step_id": "COST",
+        "unlocked_if": "MTO_3D.Approved",
+        "note": "Cost estimation can only start after the MTO/3D is approved."
+      }
+    ]
+  },
+  "notifications": {
+    "events": [
+      {
+        "event": "step_state_changed_to_InReview",
+        "notify_roles": ["REVIEWER", "PROJECT_MANAGER"],
+        "message_template": "Step {{step_id}} for project {{project_name}} is now InReview."
+      },
+      {
+        "event": "step_state_changed_to_Approved",
+        "notify_roles": ["ENGINEER", "REVIEWER"],
+        "message_template": "Step {{step_id}} for project {{project_name}} has been Approved."
+      },
+      {
+        "event": "comment_added",
+        "notify_roles": ["PROJECT_MANAGER", "ENGINEER"],
+        "message_template": "New comment on step {{step_id}} in project {{project_name}}."
+      }
+    ]
+  }
+}
